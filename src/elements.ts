@@ -7,7 +7,7 @@ type Base = { id: string; color: string; size: number };
 export type DrawElement =
   | (Base & { kind: "stroke"; points: Point[]; opacity: number })
   | (Base & { kind: "line" | "arrow" | "rect" | "ellipse"; from: Point; to: Point })
-  | (Base & { kind: "text"; at: Point; text: string; font?: TextFont })
+  | (Base & { kind: "text"; at: Point; text: string; font?: TextFont; fontSize?: number })
   | (Base & { kind: "fill"; at: Point });
 
 export const MAX_POINTS_PER_STROKE = 4000;
@@ -61,8 +61,20 @@ export function cleanElement(value: unknown): DrawElement | null {
     const at = cleanPoint(el.at);
     const text = typeof el.text === "string" ? el.text.trim().slice(0, 500) : "";
     const font = TEXT_FONTS.find((f) => f === el.font);
+    // World-space font size, so text keeps its on-screen size at any zoom level.
+    const fontSize =
+      typeof el.fontSize === "number" && el.fontSize >= 1 && el.fontSize <= 5000
+        ? round(el.fontSize)
+        : undefined;
     if (!at || !text) return null;
-    return font && font !== "sans" ? { ...base, kind, at, text, font } : { ...base, kind, at, text };
+    return {
+      ...base,
+      kind,
+      at,
+      text,
+      ...(font && font !== "sans" ? { font } : {}),
+      ...(fontSize ? { fontSize } : {}),
+    };
   }
 
   if (kind === "fill") {

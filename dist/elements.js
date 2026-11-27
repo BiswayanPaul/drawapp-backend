@@ -50,9 +50,15 @@ function cleanElement(value) {
         const at = cleanPoint(el.at);
         const text = typeof el.text === "string" ? el.text.trim().slice(0, 500) : "";
         const font = TEXT_FONTS.find((f) => f === el.font);
+        // World-space font size, so text keeps its on-screen size at any zoom level.
+        const fontSize = typeof el.fontSize === "number" && el.fontSize >= 1 && el.fontSize <= 5000
+            ? round(el.fontSize)
+            : undefined;
         if (!at || !text)
             return null;
-        return font && font !== "sans" ? Object.assign(Object.assign({}, base), { kind, at, text, font }) : Object.assign(Object.assign({}, base), { kind, at, text });
+        return Object.assign(Object.assign(Object.assign(Object.assign({}, base), { kind,
+            at,
+            text }), (font && font !== "sans" ? { font } : {})), (fontSize ? { fontSize } : {}));
     }
     if (kind === "fill") {
         const at = cleanPoint(el.at);
