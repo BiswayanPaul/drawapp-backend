@@ -40,3 +40,39 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
   if (!pool) throw new Error("DATABASE_URL is not configured");
   return pool.query<T>(text, values);
 }
+
+// Errors meaning Postgres couldn't be reached at all (powered off, DNS gone,
+// network), as opposed to a bad query. Callers report these as 503s.
+const UNREACHABLE_CODES = new Set([
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "57P01", // admin_shutdown
+  "57P03", // cannot_connect_now
+]);
+
+export function isDatabaseUnavailable(error: unknown) {
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  return (
+    (!!code && UNREACHABLE_CODES.has(code)) ||
+    /DATABASE_URL is not configured|timeout exceeded when trying to connect|Connection terminated/i.test(
+      message ?? ""
+    )
+  );
+}
+
+export const DATABASE_UNAVAILABLE_MESSAGE =
+  "The database is offline right now, so sign-in and rooms are unavailable. Please try again in a few minutes.";
+
+export async function databaseReachable() {
+  if (!pool) return false;
+  try {
+    await pool.query("SELECT 1");
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -9,8 +9,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.DATABASE_UNAVAILABLE_MESSAGE = void 0;
 exports.databaseAvailable = databaseAvailable;
 exports.query = query;
+exports.isDatabaseUnavailable = isDatabaseUnavailable;
+exports.databaseReachable = databaseReachable;
 const pg_1 = require("pg");
 // The HTTP API and the realtime persistence layer deliberately share one pool.
 // This service is the only application process that talks to Postgres.
@@ -46,5 +49,36 @@ function query(text_1) {
         if (!pool)
             throw new Error("DATABASE_URL is not configured");
         return pool.query(text, values);
+    });
+}
+// Errors meaning Postgres couldn't be reached at all (powered off, DNS gone,
+// network), as opposed to a bad query. Callers report these as 503s.
+const UNREACHABLE_CODES = new Set([
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ECONNREFUSED",
+    "ECONNRESET",
+    "ETIMEDOUT",
+    "EHOSTUNREACH",
+    "57P01", // admin_shutdown
+    "57P03", // cannot_connect_now
+]);
+function isDatabaseUnavailable(error) {
+    const { code, message } = (error !== null && error !== void 0 ? error : {});
+    return ((!!code && UNREACHABLE_CODES.has(code)) ||
+        /DATABASE_URL is not configured|timeout exceeded when trying to connect|Connection terminated/i.test(message !== null && message !== void 0 ? message : ""));
+}
+exports.DATABASE_UNAVAILABLE_MESSAGE = "The database is offline right now, so sign-in and rooms are unavailable. Please try again in a few minutes.";
+function databaseReachable() {
+    return __awaiter(this, void 0, void 0, function* () {
+        if (!pool)
+            return false;
+        try {
+            yield pool.query("SELECT 1");
+            return true;
+        }
+        catch (_a) {
+            return false;
+        }
     });
 }

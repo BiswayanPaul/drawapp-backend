@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import type { Request, Response } from "express";
 import bcrypt from "bcryptjs";
-import { query } from "./database";
+import { DATABASE_UNAVAILABLE_MESSAGE, isDatabaseUnavailable, query } from "./database";
 
 export type ApiUser = {
   id: string;
@@ -127,6 +127,10 @@ export function requireUser(req: Request, res: Response, next: (user: ApiUser) =
     })
     .catch((error) => {
       console.error("[auth] Failed to load session", error);
+      if (isDatabaseUnavailable(error)) {
+        res.status(503).json({ error: DATABASE_UNAVAILABLE_MESSAGE });
+        return;
+      }
       res.status(500).json({ error: "Couldn't verify your session. Please try again." });
     });
 }
@@ -184,8 +188,24 @@ export async function authenticateCredentials(input: unknown) {
   return { user: safeUser };
 }
 
-function makeOauthState() {
-  return encode({ nonce: randomBytes(20).toString("base64url"), exp: Date.now() + OAUTH_STATE_TTL_MS });
+// Only same-site paths, so a crafted link can't bounce people elsewhere after sign-in.
+function safeNext(value: unknown) {
+  return typeof value === "string" &&
+    value.startsWith("/") &&
+    !value.startsWith("//") &&
+    !value.startsWith("/\\") &&
+    value.length <= 200
+    ? value
+    : "/";
+}
+
+// The page to return to rides inside the signed state, so it can't be tampered with.
+function makeOauthState(next: string) {
+  return encode({
+    nonce: randomBytes(20).toString("base64url"),
+    exp: Date.now() + OAUTH_STATE_TTL_MS,
+    next,
+  });
 }
 
 export function beginGoogleAuth(req: Request, res: Response) {
@@ -195,7 +215,7 @@ export function beginGoogleAuth(req: Request, res: Response) {
     res.status(503).json({ error: "Google sign-in is not configured." });
     return;
   }
-  const state = makeOauthState();
+  const state = makeOauthState(safeNext(req.query.next));
   if (!state) {
     res.status(503).json({ error: "Authentication is not configured." });
     return;
@@ -221,7 +241,7 @@ export async function finishGoogleAuth(req: Request, res: Response) {
   const state = typeof req.query.state === "string" ? req.query.state : "";
   const code = typeof req.query.code === "string" ? req.query.code : "";
   const storedState = cookies(req)[OAUTH_STATE_COOKIE];
-  const parsedState = decode<{ exp: number }>(state);
+  const parsedState = decode<{ exp: number; next?: string }>(state);
   const fail = (reason: string) => res.redirect(`${frontendUrl ?? ""}/signin?error=${reason}`);
 
   clearOauthState(res);
@@ -277,7 +297,7 @@ export async function finishGoogleAuth(req: Request, res: Response) {
       [randomUUID(), profile.name?.slice(0, 60) ?? null, email, profile.picture ?? null]
     );
     setSession(res, rows[0].id);
-    res.redirect(frontendUrl);
+    res.redirect(`${frontendUrl.replace(/\/$/, "")}${safeNext(parsedState.next)}`);
   } catch (error) {
     console.error("[auth] Google sign-in failed", error);
     fail("oauth");

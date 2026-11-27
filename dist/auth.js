@@ -143,6 +143,10 @@ function requireUser(req, res, next) {
     })
         .catch((error) => {
         console.error("[auth] Failed to load session", error);
+        if ((0, database_1.isDatabaseUnavailable)(error)) {
+            res.status(503).json({ error: database_1.DATABASE_UNAVAILABLE_MESSAGE });
+            return;
+        }
         res.status(500).json({ error: "Couldn't verify your session. Please try again." });
     });
 }
@@ -196,8 +200,23 @@ function authenticateCredentials(input) {
         return { user: safeUser };
     });
 }
-function makeOauthState() {
-    return encode({ nonce: (0, crypto_1.randomBytes)(20).toString("base64url"), exp: Date.now() + OAUTH_STATE_TTL_MS });
+// Only same-site paths, so a crafted link can't bounce people elsewhere after sign-in.
+function safeNext(value) {
+    return typeof value === "string" &&
+        value.startsWith("/") &&
+        !value.startsWith("//") &&
+        !value.startsWith("/\\") &&
+        value.length <= 200
+        ? value
+        : "/";
+}
+// The page to return to rides inside the signed state, so it can't be tampered with.
+function makeOauthState(next) {
+    return encode({
+        nonce: (0, crypto_1.randomBytes)(20).toString("base64url"),
+        exp: Date.now() + OAUTH_STATE_TTL_MS,
+        next,
+    });
 }
 function beginGoogleAuth(req, res) {
     const clientId = process.env.AUTH_GOOGLE_ID;
@@ -206,7 +225,7 @@ function beginGoogleAuth(req, res) {
         res.status(503).json({ error: "Google sign-in is not configured." });
         return;
     }
-    const state = makeOauthState();
+    const state = makeOauthState(safeNext(req.query.next));
     if (!state) {
         res.status(503).json({ error: "Authentication is not configured." });
         return;
@@ -278,7 +297,7 @@ function finishGoogleAuth(req, res) {
          "updatedAt" = now()
        RETURNING id, name, email, image`, [(0, crypto_1.randomUUID)(), (_b = (_a = profile.name) === null || _a === void 0 ? void 0 : _a.slice(0, 60)) !== null && _b !== void 0 ? _b : null, email, (_c = profile.picture) !== null && _c !== void 0 ? _c : null]);
             setSession(res, rows[0].id);
-            res.redirect(frontendUrl);
+            res.redirect(`${frontendUrl.replace(/\/$/, "")}${safeNext(parsedState.next)}`);
         }
         catch (error) {
             console.error("[auth] Google sign-in failed", error);

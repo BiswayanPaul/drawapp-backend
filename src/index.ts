@@ -9,6 +9,11 @@ import {
   cleanPoints,
 } from "./elements";
 import { loadRoom, saveRoom } from "./storage";
+import {
+  DATABASE_UNAVAILABLE_MESSAGE,
+  databaseReachable,
+  isDatabaseUnavailable,
+} from "./database";
 import { TOKEN_SECRET, verifyRoomToken } from "./tokens";
 import {
   authenticateCredentials,
@@ -96,6 +101,16 @@ function denyAccess(ws: WebSocket, reason: string) {
   ws.close(ACCESS_REVOKED, reason);
 }
 
+// A powered-off database is the usual cause of failures here; say so instead of
+// a generic "try again" so the problem is obvious from the UI.
+function serverError(res: express.Response, error: unknown, message: string) {
+  if (isDatabaseUnavailable(error)) {
+    res.status(503).json({ error: DATABASE_UNAVAILABLE_MESSAGE });
+    return;
+  }
+  res.status(500).json({ error: message });
+}
+
 function requestRoomId(value: unknown, res: express.Response) {
   const roomId = normalizeRoomId(value);
   if (!roomId) {
@@ -110,7 +125,7 @@ app.get("/api/auth/session", async (req, res) => {
     res.json({ user: await currentUser(req) });
   } catch (error) {
     console.error("[auth] Failed to load session", error);
-    res.status(500).json({ error: "Couldn't load your session." });
+    serverError(res, error, "Couldn't load your session.");
   }
 });
 
@@ -125,7 +140,7 @@ app.post("/api/auth/register", async (req, res) => {
     res.status(201).json({ user: result.user });
   } catch (error) {
     console.error("[auth] Failed to register", error);
-    res.status(500).json({ error: "Couldn't create your account. Please try again." });
+    serverError(res, error, "Couldn't create your account. Please try again.");
   }
 });
 
@@ -140,7 +155,7 @@ app.post("/api/auth/signin", async (req, res) => {
     res.json({ user: result.user });
   } catch (error) {
     console.error("[auth] Failed to sign in", error);
-    res.status(500).json({ error: "Couldn't sign you in. Please try again." });
+    serverError(res, error, "Couldn't sign you in. Please try again.");
   }
 });
 
@@ -158,7 +173,7 @@ app.get("/api/rooms/recent", (req, res) => {
       res.json({ rooms: await recentRooms(user.id) });
     } catch (error) {
       console.error("[rooms] Failed to load recent rooms", error);
-      res.status(500).json({ error: "Couldn't load recent rooms." });
+      serverError(res, error, "Couldn't load recent rooms.");
     }
   });
 });
@@ -174,7 +189,7 @@ app.post("/api/rooms", (req, res) => {
       res.status(201).json(result);
     } catch (error) {
       console.error("[rooms] Failed to create room", error);
-      res.status(500).json({ error: "Couldn't create the room. Please try again." });
+      serverError(res, error, "Couldn't create the room. Please try again.");
     }
   });
 });
@@ -187,7 +202,7 @@ app.get("/api/rooms/:roomId/access", (req, res) => {
       res.json(await roomAccess(roomId, user));
     } catch (error) {
       console.error("[rooms] Failed to check room access", error);
-      res.status(500).json({ error: "Couldn't open this room." });
+      serverError(res, error, "Couldn't open this room.");
     }
   });
 });
@@ -201,7 +216,7 @@ app.post("/api/rooms/:roomId/unlock", (req, res) => {
       res.status(result.error ? 403 : 200).json(result);
     } catch (error) {
       console.error("[rooms] Failed to unlock room", error);
-      res.status(500).json({ error: "Couldn't unlock this room." });
+      serverError(res, error, "Couldn't unlock this room.");
     }
   });
 });
@@ -215,13 +230,19 @@ app.patch("/api/rooms/:roomId/privacy", (req, res) => {
       res.status(result.error ? 403 : 200).json(result);
     } catch (error) {
       console.error("[rooms] Failed to update room privacy", error);
-      res.status(500).json({ error: "Couldn't update room privacy." });
+      serverError(res, error, "Couldn't update room privacy.");
     }
   });
 });
 
 app.get(["/", "/health"], (_req, res) => {
   res.json({ status: "ok", rooms: Object.keys(rooms).length });
+});
+
+// Separate from /health so the platform's health check never waits on Postgres.
+app.get("/health/db", async (_req, res) => {
+  const reachable = await databaseReachable();
+  res.status(reachable ? 200 : 503).json({ database: reachable ? "ok" : "unreachable" });
 });
 
 // When a room's password changes, everyone holding an older token is disconnected
@@ -354,6 +375,11 @@ function handleMessage(ws: WebSocket, room: Room, data: Record<string, any>) {
       room.elements.clear();
       broadcast(room, { type: "clear" }, ws);
       scheduleSave(room);
+      return;
+    }
+    case "cursor-leave": {
+      if (!member) return;
+      broadcast(room, { type: "cursor-leave", connectionId: member.connectionId }, ws);
       return;
     }
     case "cursor": {
