@@ -6,6 +6,8 @@ exports.cleanPoint = cleanPoint;
 exports.cleanPoints = cleanPoints;
 exports.cleanElement = cleanElement;
 exports.MAX_POINTS_PER_STROKE = 4000;
+// Text styles the client can render; anything else falls back to the default.
+const TEXT_FONTS = ["sans", "hand", "marker", "script", "serif", "mono", "comic"];
 const SHAPE_KINDS = new Set(["line", "arrow", "rect", "ellipse"]);
 const round = (n) => Math.round(n * 10) / 10;
 function cleanPoint(value) {
@@ -47,7 +49,10 @@ function cleanElement(value) {
     if (kind === "text") {
         const at = cleanPoint(el.at);
         const text = typeof el.text === "string" ? el.text.trim().slice(0, 500) : "";
-        return at && text ? Object.assign(Object.assign({}, base), { kind, at, text }) : null;
+        const font = TEXT_FONTS.find((f) => f === el.font);
+        if (!at || !text)
+            return null;
+        return font && font !== "sans" ? Object.assign(Object.assign({}, base), { kind, at, text, font }) : Object.assign(Object.assign({}, base), { kind, at, text });
     }
     if (kind === "fill") {
         const at = cleanPoint(el.at);

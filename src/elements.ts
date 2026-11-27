@@ -7,10 +7,13 @@ type Base = { id: string; color: string; size: number };
 export type DrawElement =
   | (Base & { kind: "stroke"; points: Point[]; opacity: number })
   | (Base & { kind: "line" | "arrow" | "rect" | "ellipse"; from: Point; to: Point })
-  | (Base & { kind: "text"; at: Point; text: string })
+  | (Base & { kind: "text"; at: Point; text: string; font?: TextFont })
   | (Base & { kind: "fill"; at: Point });
 
 export const MAX_POINTS_PER_STROKE = 4000;
+// Text styles the client can render; anything else falls back to the default.
+const TEXT_FONTS = ["sans", "hand", "marker", "script", "serif", "mono", "comic"] as const;
+type TextFont = (typeof TEXT_FONTS)[number];
 const SHAPE_KINDS = new Set(["line", "arrow", "rect", "ellipse"]);
 
 const round = (n: number) => Math.round(n * 10) / 10;
@@ -57,7 +60,9 @@ export function cleanElement(value: unknown): DrawElement | null {
   if (kind === "text") {
     const at = cleanPoint(el.at);
     const text = typeof el.text === "string" ? el.text.trim().slice(0, 500) : "";
-    return at && text ? { ...base, kind, at, text } : null;
+    const font = TEXT_FONTS.find((f) => f === el.font);
+    if (!at || !text) return null;
+    return font && font !== "sans" ? { ...base, kind, at, text, font } : { ...base, kind, at, text };
   }
 
   if (kind === "fill") {
